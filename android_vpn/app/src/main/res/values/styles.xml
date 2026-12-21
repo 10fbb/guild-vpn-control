@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="GuildVpnTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#A5DFC4</item>
+        <item name="android:windowBackground">#1B1D21</item>
+        <item name="android:statusBarColor">#1B1D21</item>
+        <item name="android:navigationBarColor">#1B1D21</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:colorBackgroundFloating">#282B31</item>
+    </style>
+</resources>

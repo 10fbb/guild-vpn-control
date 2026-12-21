@@ -1,0 +1,32 @@
+[Unit]
+Description=Private Android VPN administration gateway
+After=guildvpn-agent.service
+Wants=guildvpn-agent.service
+
+[Service]
+User=guildvpnphone
+Group=guildvpn
+ExecStart=/usr/bin/python3 /opt/guildvpn-phone/phone_api.py serve
+Restart=on-failure
+StateDirectory=guildvpn-phone
+StateDirectoryMode=0700
+RuntimeDirectory=guildvpn-phone
+RuntimeDirectoryMode=0750
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+CapabilityBoundingSet=
+ReadWritePaths=/var/lib/guildvpn-phone
+InaccessiblePaths=/var/lib/guildvpn-bot /etc/guildvpn
+
+[Install]
+WantedBy=multi-user.target

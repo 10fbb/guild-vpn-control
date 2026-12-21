@@ -1,0 +1,10 @@
+{
+  "interface": "awg0",
+  "config_path": "/etc/amnezia/amneziawg/awg0.conf",
+  "state_dir": "/var/lib/guildvpn-agent",
+  "socket": "/run/guildvpn/agent.sock",
+  "bot_user": "guildvpn",
+  "endpoint": "192.0.2.1:585",
+  "client_dns": "10.66.66.1",
+  "owner_id": 0
+}
