@@ -1,5 +1,6 @@
 """Owner-only Android gateway to the existing VPN agent. Listen on loopback behind HTTPS."""
 import argparse
+import base64
 from contextlib import contextmanager
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -12,6 +13,7 @@ import socket
 import socketserver
 import sqlite3
 import struct
+import subprocess
 import threading
 import time
 
@@ -145,7 +147,20 @@ class Gateway:
                 raise Rejected(400, "Неизвестное изменение.")
             return self.agent("change", id=device_id(body), kind=kind, value=body.get("value"), operation=operation(body))
         if route == "export":
-            return self.agent("export", id=device_id(body))
+            export_format = body.get("format", "conf")
+            if export_format not in ("conf", "qr"):
+                raise Rejected(400, "Неизвестный формат конфигурации.")
+            profile = self.agent("export", id=device_id(body))
+            if export_format == "conf":
+                return profile
+            try:
+                png = subprocess.run(["qrencode", "-t", "PNG", "-s", "8", "-o", "-"],
+                                     input=profile["content"].encode(), capture_output=True,
+                                     check=True, timeout=5).stdout
+            except (OSError, subprocess.SubprocessError):
+                raise Rejected(502, "Не удалось создать QR-код. Можно сохранить файл .conf.") from None
+            return {"filename": Path(profile["filename"]).with_suffix(".png").name,
+                    "png": base64.b64encode(png).decode("ascii")}
         if route == "notices":
             key, value = body.get("key"), body.get("value")
             if key not in tuple(NOTICE_KEYS) or type(value) is not bool:

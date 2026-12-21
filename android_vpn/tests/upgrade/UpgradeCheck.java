@@ -18,10 +18,12 @@ import javax.crypto.SecretKey;
 public final class UpgradeCheck extends Instrumentation {
     private static final String FIXTURE = "emulator-upgrade-fixture-with-no-server-access";
     private String phase;
+    private String expectedVersion;
 
     @Override public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
         phase = arguments.getString("phase");
+        expectedVersion = arguments.getString("version", "seed".equals(phase) ? "0.2.0" : "0.3.0");
         start();
     }
 
@@ -37,8 +39,8 @@ public final class UpgradeCheck extends Instrumentation {
             session.setAccessible(true);
             String version = target.getPackageManager().getPackageInfo(target.getPackageName(), 0).versionName;
             if ("seed".equals(phase)) {
-                if (!"0.2.0".equals(version) || prefs.contains("session")) {
-                    throw new IllegalStateException("Expected unpaired baseline 0.2.0");
+                if (!expectedVersion.equals(version) || prefs.contains("session")) {
+                    throw new IllegalStateException("Expected unpaired baseline " + expectedVersion);
                 }
                 Method storageKey = clientType.getDeclaredMethod("storageKey");
                 storageKey.setAccessible(true);
@@ -51,13 +53,13 @@ public final class UpgradeCheck extends Instrumentation {
                         || !FIXTURE.equals(session.get(constructor.newInstance(target)))) {
                     throw new IllegalStateException("Baseline could not decrypt fixture");
                 }
-                result.putString("stream", "PASS: 0.2.0 stored and decrypted the emulator fixture\n");
+                result.putString("stream", "PASS: " + version + " stored and decrypted the emulator fixture\n");
             } else if ("verify".equals(phase)) {
-                if (!"0.3.0".equals(version) || !FIXTURE.equals(session.get(constructor.newInstance(target)))) {
-                    throw new IllegalStateException("0.3.0 did not retain the encrypted session");
+                if (!expectedVersion.equals(version) || !FIXTURE.equals(session.get(constructor.newInstance(target)))) {
+                    throw new IllegalStateException(expectedVersion + " did not retain the encrypted session");
                 }
                 prefs.edit().remove("session").commit();
-                result.putString("stream", "PASS: 0.3.0 decrypted the existing session after in-place upgrade\n");
+                result.putString("stream", "PASS: " + version + " decrypted the existing session after in-place upgrade\n");
             } else {
                 throw new IllegalArgumentException("Expected seed or verify");
             }

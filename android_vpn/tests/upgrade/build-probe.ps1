@@ -1,8 +1,9 @@
-param([string]$Jdk = $env:JAVA_HOME, [string]$KeyStore)
+param([string]$Jdk = $env:JAVA_HOME, [string]$KeyStore, [string]$Sdk)
 $ErrorActionPreference = 'Stop'
 if (-not $Jdk) { throw 'Set JAVA_HOME or pass -Jdk with a JDK 17+ path.' }
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$sdk = Join-Path $root '.toolchain'
+if (-not $Sdk) { $Sdk = Join-Path $root '.toolchain' }
+$sdk = (Resolve-Path -LiteralPath $Sdk).Path
 $tools = Join-Path $sdk 'build-tools\35.0.0'
 $platform = Join-Path $sdk 'platforms\android-35\android.jar'
 $out = Join-Path $root 'build\upgrade-probe'
@@ -22,7 +23,8 @@ Invoke-Tool (Join-Path $Jdk 'bin\javac.exe') @('--release','8','-encoding','UTF-
 Invoke-Tool $java @('-cp',(Join-Path $tools 'lib\d8.jar'),'com.android.tools.r8.D8','--min-api','26','--lib',$platform,'--output',$out,(Join-Path $out 'ru\guildmanager\vpnadmin\upgradecheck\UpgradeCheck.class'))
 Push-Location $root
 try {
-    Invoke-Tool (Join-Path $tools 'aapt2.exe') @('link','-I','.toolchain\platforms\android-35\android.jar','--manifest','tests\upgrade\AndroidManifest.xml','-o','build\upgrade-probe\unsigned.apk')
+    $relativePlatform = [IO.Path]::GetRelativePath($root, $platform)
+    Invoke-Tool (Join-Path $tools 'aapt2.exe') @('link','-I',$relativePlatform,'--manifest','tests\upgrade\AndroidManifest.xml','-o','build\upgrade-probe\unsigned.apk')
     $archive = [IO.Compression.ZipFile]::Open((Join-Path $out 'unsigned.apk'), [IO.Compression.ZipArchiveMode]::Update)
     try { [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,(Join-Path $out 'classes.dex'),'classes.dex') | Out-Null }
     finally { $archive.Dispose() }

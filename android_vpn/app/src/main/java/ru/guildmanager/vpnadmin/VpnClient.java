@@ -201,7 +201,17 @@ final class DemoVpn {
             notices.put(data.getString("key"), data.getBoolean("value"));
             record("Изменены уведомления");
         } else if (kind.equals("export")) {
-            return new JSONObject().put("filename", "demo-vpn.conf").put("content", "# Образец VPN-конфигурации\n# Ключей и адреса сервера здесь нет.\n");
+            if (data.optString("format").equals("qr")) {
+                // PNG for the same synthetic profile as the demo .conf below.
+                String png = "iVBORw0KGgoAAAANSUhEUgAAAQgAAAEIAQMAAACZOPi8AAAABlBMVEUAAAD///+l2Z/d"
+                        + "AAAAAnRSTlP//8i138cAAAAJcEhZcwAACxIAAAsSAdLdfvwAAADcSURBVGiB7dZRDsMwCANQ3//S"
+                        + "nlow0GjdDmBSaYrI648F6cB/CytWrFjxLhCrCpgVR5Fn+aArruJKJ8PLfVd8xWybFdE40T/uQu6"
+                        + "Rla/I1hnPy53sIWpF8aj5icwrf8gKzlXcihMc42YmxjRlXiezEnXVxo4aKWcBnWsD2AoooGwidG"
+                        + "imYkxUfZvn646i0iLmYLkK3a8xXZmbp9DShyhTI01FJYTB6tBQVDSdFUj4ivGfrQYK/aKvgBqK"
+                        + "fef4CmV0NxHoK+qgb1vQV+jGVfMwGshV/FwrVqxY8X19AGmGAVEAS9YZAAAAAElFTkSuQmCC";
+                return new JSONObject().put("filename", "demo-vpn.png").put("png", png);
+            }
+            return new JSONObject().put("filename", "demo-vpn.conf").put("content", "# Demo VPN profile, no keys.\n");
         }
         return new JSONObject().put("id", id);
     }

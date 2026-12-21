@@ -206,6 +206,16 @@ class Bot:
         keys += [[("Все устройства владельца", "owned:"+pid)], [("‹ К списку", "users:0"), ("Главное меню", "home")]]
         self.say("<b>" + E(p["name"]) + "</b>\n\nВладелец: " + E(p["owner"]) + "\nДоступ: " + names[p["state"]] + "\nСрок: " + expiry(p["expires"]) + "\n\nПоследний handshake: " + age(p["handshake_age"]) + "\nПолучено сервером: %.2f ГБ\nОтправлено сервером: %.2f ГБ" % (p["rx"]/1e9, p["tx"]/1e9) + "\n\nСчётчики накопленные, не расход за месяц.", rows(*keys))
 
+    def configuration(self, pid, *, created=False):
+        profile = self.get(pid)
+        if not profile["has_client"] or profile["state"] == "revoked":
+            self.say("Исходный клиентский файл не сохранён либо доступ отозван.", rows([("К профилю", "p:"+pid)]))
+            return
+        title = "Доступ создан" if created else "Выдача конфигурации"
+        self.say("<b>" + title + "</b>\n\nУстройство: " + E(profile["name"]) +
+                 "\nВыберите формат. Файл и QR содержат ключ VPN. Сообщение с конфигурацией удалится через 2 минуты.",
+                 rows([("Файл .conf", "file:"+pid), ("QR-код (.png)", "qr:"+pid)], [("К профилю", "p:"+pid)]))
+
     def ask(self, step, prompt, pid=None):
         self.state["input"] = {"step": step, "id": pid}
         self.save()
@@ -268,6 +278,8 @@ class Bot:
             result = rpc(name, **data, operation=nonce)
             if name == "restore":
                 self.say("Подписи восстановлены. Последующие отзывы, сроки и приостановки сохранены.", rows([("Главное меню", "home")]))
+            elif name == "create":
+                self.configuration(result["id"], created=True)
             else:
                 self.card(result["id"])
         elif name == "revoke_owner":
@@ -281,10 +293,15 @@ class Bot:
             if name == "file":
                 msg = upload("sendDocument", "document", content["filename"], content["content"].encode(), "Профиль VPN. Не пересылайте посторонним. Сообщение будет удалено через 2 минуты; скачанный файл продолжит работать до отзыва доступа.")
             else:
-                process = subprocess.run(["qrencode", "-t", "PNG", "-o", "-"], input=content["content"].encode(), capture_output=True, timeout=10)
-                if process.returncode:
-                    raise BotError("QR-код не создан")
-                msg = upload("sendPhoto", "photo", "vpn.png", process.stdout, "QR содержит ключ доступа. Проверьте поддержку формата вашим VPN-клиентом. Сообщение будет удалено через 2 минуты.")
+                try:
+                    png = subprocess.run(["qrencode", "-t", "PNG", "-s", "8", "-o", "-"],
+                                         input=content["content"].encode(), capture_output=True,
+                                         check=True, timeout=5).stdout
+                except (OSError, subprocess.SubprocessError):
+                    self.say("Не удалось создать QR-код. Можно получить файл .conf.", rows([("Файл .conf", "file:"+data["id"])], [("К профилю", "p:"+data["id"])]))
+                    return
+                filename = Path(content["filename"]).with_suffix(".png").name
+                msg = upload("sendDocument", "document", filename, png, "QR для AmneziaWG содержит ключ VPN. Сообщение будет удалено через 2 минуты.")
             self.state["delete"].append({"at": time.time()+120, "id": msg["message_id"]})
             self.save()
             self.say("Конфигурация отправлена только в этот личный чат. Удаление сообщения не отзывает скачанный профиль.", rows([("К профилю", "p:"+data["id"])]))
@@ -338,10 +355,7 @@ class Bot:
             ids = [x["id"] for x in self.list_profiles() if x["owner"] == p["owner"] and x["state"] != "revoked"]
             self.confirm("Отозвать все устройства владельца <b>"+E(p["owner"])+"</b>? Всего: "+str(len(ids)), "revoke_owner", {"ids": ids})
         elif kind == "config":
-            p = self.get(pid)
-            if not p["has_client"] or p["state"] == "revoked":
-                self.say("Исходный клиентский файл не сохранён либо доступ отозван. Из публичного ключа восстановить его нельзя. Создайте новый доступ; старый отзывайте отдельно после проверки нового.", rows([("Новый доступ", "add")], [("К профилю", "p:"+pid)]));return
-            self.say("<b>Выдача конфигурации</b>\n\nФайл или QR содержит приватный ключ VPN. В первой версии выдача выполняется в этот личный Telegram-чат по вашему подтверждению. В истории Telegram появится копия. Сообщение автоматически удаляется через 2 минуты, но это не гарантирует удаление скачанных копий.\n\nНе передавайте ключ администратора сервера пользователям.", rows([("Получить .conf", "file:"+pid), ("Получить QR", "qr:"+pid)], [("К профилю", "p:"+pid)]))
+            self.configuration(pid)
         elif kind in ("file", "qr"):
             self.confirm("Отправить секретную конфигурацию <b>"+E(self.get(pid)["name"])+"</b> в этот личный Telegram-чат? Telegram получит копию файла.", kind, {"id":pid})
         elif kind == "yes": self.confirmed(pid)

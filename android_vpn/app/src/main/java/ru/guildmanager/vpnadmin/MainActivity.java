@@ -6,6 +6,8 @@ import android.app.DatePickerDialog;
 import android.app.KeyguardManager;
 import android.content.Intent;
 import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -20,11 +22,13 @@ import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.text.TextWatcher;
+import android.util.Base64;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -80,7 +84,8 @@ public final class MainActivity extends Activity {
     private String filter = "all";
     private String query = "";
     private String error;
-    private String exportBuffer;
+    private byte[] exportBuffer;
+    private AlertDialog qrDialog;
     private boolean busy;
     private boolean snapshotPaired;
     private boolean ownerUnlocked;
@@ -372,7 +377,7 @@ public final class MainActivity extends Activity {
             String action = state.equals("active") ? "Приостановить доступ" : "Возобновить доступ";
             actionRow(action, INK, () -> confirm(action, "Устройство «" + p.optString("name") + "»", () -> change(id, next, null)));
             if (p.optBoolean("has_client")) {
-                actionRow("Сохранить .conf", INK, () -> confirm("Сохранить конфигурацию", "Файл даёт доступ к VPN. Выберите папку, доступную только вам.", () -> saveConfiguration(id)));
+                actionRow("Получить конфигурацию", INK, () -> chooseConfiguration(id, false));
             } else {
                 gap(content, 7);
                 content.addView(text("Клиентский файл старого профиля отсутствует. Для нового файла создайте отдельный профиль.", 12, MUTED, false));
@@ -493,6 +498,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onStop() {
         backgroundAt = SystemClock.elapsedRealtime();
+        if (qrDialog != null) qrDialog.dismiss();
         super.onStop();
     }
 
@@ -511,6 +517,7 @@ public final class MainActivity extends Activity {
                     tab = "devices";
                     profileId = reply.optString("id");
                     scroll.scrollTo(0, 0);
+                    if (backgroundAt == 0) chooseConfiguration(profileId, true);
                 });
             }));
         }));
@@ -558,17 +565,61 @@ public final class MainActivity extends Activity {
         mutate("change", json("id", id, "kind", change, "value", value), ignored -> {});
     }
 
-    private void saveConfiguration(String id) {
-        runTask(() -> client.action("export", json("id", id)), configuration -> {
-            exportBuffer = configuration.optString("content");
-            Intent picker = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                    .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE, configuration.optString("filename", "vpn.conf"));
-            try { startActivityForResult(picker, SAVE_CONFIGURATION); }
-            catch (android.content.ActivityNotFoundException failure) {
-                exportBuffer = null;
-                Toast.makeText(this, "На телефоне нет приложения для выбора файла.", Toast.LENGTH_LONG).show();
+    private void chooseConfiguration(String id, boolean created) {
+        String[] formats = {"Файл .conf", "QR-код (.png)"};
+        new AlertDialog.Builder(this).setTitle(created ? "Доступ создан" : "Получить конфигурацию")
+                .setItems(formats, (dialog, index) -> exportConfiguration(id, index == 1))
+                .setNegativeButton("Закрыть", null).show();
+    }
+
+    private void exportConfiguration(String id, boolean qr) {
+        runTask(() -> client.action("export", json("id", id, "format", qr ? "qr" : "conf")), configuration -> {
+            if (backgroundAt != 0 || (client.paired() && !ownerUnlocked)) return;
+            if (!qr) {
+                saveFile(configuration.optString("filename", "vpn.conf"), "application/octet-stream",
+                        configuration.optString("content").getBytes(StandardCharsets.UTF_8));
+                return;
             }
+            byte[] png;
+            try { png = Base64.decode(configuration.optString("png"), Base64.DEFAULT); }
+            catch (IllegalArgumentException invalid) { png = new byte[0]; }
+            Bitmap bitmap = BitmapFactory.decodeByteArray(png, 0, png.length);
+            if (bitmap == null) {
+                Toast.makeText(this, "Не удалось открыть QR-код. Можно сохранить файл .conf.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            showQr(bitmap, png, configuration.optString("filename", "vpn.png"));
         });
+    }
+
+    private void showQr(Bitmap bitmap, byte[] png, String filename) {
+        LinearLayout body = column();
+        body.setPadding(dp(20), 0, dp(20), 0);
+        ImageView image = new ImageView(this);
+        image.setImageBitmap(bitmap);
+        image.setContentDescription("QR-код профиля VPN");
+        image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        body.addView(image, new LinearLayout.LayoutParams(-1, dp(260)));
+        body.addView(text("Отсканируйте код в AmneziaWG на другом телефоне или сохраните PNG. Код содержит ключ VPN.", 13, MUTED, false));
+
+        qrDialog = new AlertDialog.Builder(this).setTitle("QR-код AmneziaWG").setView(body)
+                .setNegativeButton("Закрыть", null)
+                .setPositiveButton("Сохранить PNG", (dialog, which) -> saveFile(filename, "image/png", png))
+                .create();
+        qrDialog.setOnDismissListener(dialog -> qrDialog = null);
+        if (qrDialog.getWindow() != null) qrDialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        qrDialog.show();
+    }
+
+    private void saveFile(String filename, String mimeType, byte[] bytes) {
+        exportBuffer = bytes;
+        Intent picker = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(mimeType).putExtra(Intent.EXTRA_TITLE, filename);
+        try { startActivityForResult(picker, SAVE_CONFIGURATION); }
+        catch (android.content.ActivityNotFoundException failure) {
+            exportBuffer = null;
+            Toast.makeText(this, "На телефоне нет приложения для выбора файла.", Toast.LENGTH_LONG).show();
+        }
     }
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
@@ -583,7 +634,7 @@ public final class MainActivity extends Activity {
             return;
         }
         if (requestCode != SAVE_CONFIGURATION) return;
-        String value = exportBuffer;
+        byte[] value = exportBuffer;
         exportBuffer = null;
         if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
         if (value == null) {
@@ -593,7 +644,7 @@ public final class MainActivity extends Activity {
         runTask(() -> {
             try (OutputStream out = getContentResolver().openOutputStream(data.getData(), "wt")) {
                 if (out == null) throw new java.io.IOException("Не удалось открыть выбранный файл.");
-                out.write(value.getBytes(StandardCharsets.UTF_8));
+                out.write(value);
             }
             return new JSONObject();
         }, ignored -> Toast.makeText(this, "Файл сохранён", Toast.LENGTH_SHORT).show());

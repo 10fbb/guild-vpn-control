@@ -1,3 +1,4 @@
+import base64
 import http.client
 from http.server import HTTPServer
 import json
@@ -5,6 +6,8 @@ from pathlib import Path
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
+import subprocess
 
 from phone_api import BindingStore, Gateway, Handler, PREFIX
 
@@ -25,6 +28,8 @@ class PhoneGatewayTests(unittest.TestCase):
 
     def fake_agent(self, op, **args):
         self.calls.append((op, args))
+        if op == "export":
+            return {"filename": "test.conf", "content": "[Interface]\nAddress = 192.0.2.2/32\n"}
         return [] if op in ("profiles", "history") else {}
 
     def call(self, name, body=None, token=None):
@@ -75,6 +80,21 @@ class PhoneGatewayTests(unittest.TestCase):
         status, _ = self.call("change", {"id": "ab12ab12ab12", "kind": "paused", "operation": operation, "op": "restart"}, token)
         self.assertEqual(status, 200)
         self.assertEqual(self.calls, [("change", {"id": "ab12ab12ab12", "kind": "paused", "value": None, "operation": operation})])
+
+    def test_owner_can_export_same_profile_as_config_or_qr(self):
+        profile = {"id": "ab12ab12ab12"}
+        png = b"\x89PNG\r\n\x1a\nfixture"
+        with patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, png)) as encode:
+            self.assertEqual(self.call("export", {**profile, "format": "qr"})[0], 401)
+            encode.assert_not_called()
+            token = self.pair()
+            status, config = self.call("export", profile, token)
+            self.assertEqual(status, 200)
+            status, qr = self.call("export", {**profile, "format": "qr"}, token)
+            self.assertEqual(status, 200)
+            self.assertEqual(encode.call_args.kwargs["input"], config["result"]["content"].encode())
+            self.assertEqual(qr["result"], {"filename": "test.png", "png": base64.b64encode(png).decode()})
+            self.assertEqual(self.call("export", {**profile, "format": "unknown"}, token)[0], 400)
 
 
 if __name__ == "__main__":

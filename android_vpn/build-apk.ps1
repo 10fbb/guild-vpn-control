@@ -32,14 +32,14 @@ try {
     $relativeUnsigned = [IO.Path]::GetRelativePath($PSScriptRoot,$unsigned)
     $relativePlatform = [IO.Path]::GetRelativePath($PSScriptRoot,$platform)
     Invoke-BuildTool (Join-Path $tools 'aapt2.exe') @('compile','--dir','app\src\main\res','-o',$relativeResources)
-    Invoke-BuildTool (Join-Path $tools 'aapt2.exe') @('link','-I',$relativePlatform,'--manifest','app\src\main\AndroidManifest.xml','--version-code','3','--version-name','0.3.0','-o',$relativeUnsigned,$relativeResources)
+    Invoke-BuildTool (Join-Path $tools 'aapt2.exe') @('link','-I',$relativePlatform,'--manifest','app\src\main\AndroidManifest.xml','--version-code','4','--version-name','0.3.1','-o',$relativeUnsigned,$relativeResources)
     $archive = [IO.Compression.ZipFile]::Open($unsigned,[IO.Compression.ZipArchiveMode]::Update)
     try { [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,(Join-Path $classes 'classes.dex'),'classes.dex') | Out-Null }
     finally { $archive.Dispose() }
     $aligned = Join-Path $classes 'aligned.apk'
     Invoke-BuildTool (Join-Path $tools 'zipalign.exe') @('-f','-p','4',$relativeUnsigned,[IO.Path]::GetRelativePath($PSScriptRoot,$aligned))
 } finally { Pop-Location }
-$apk = Join-Path $build 'Guild-VPN-Control-0.3.0.apk'
+$apk = Join-Path $build 'Guild-VPN-Control-0.3.1.apk'
 Invoke-BuildTool (Join-Path $Jdk 'bin\java.exe') @('-jar',(Join-Path $tools 'lib\apksigner.jar'),'sign','--ks',$key,'--ks-pass','env:GUILDVPN_KEYSTORE_PASSWORD','--ks-key-alias','guildvpn-preview','--out',$apk,$aligned)
 Invoke-BuildTool (Join-Path $Jdk 'bin\java.exe') @('-jar',(Join-Path $tools 'lib\apksigner.jar'),'verify','--verbose','--print-certs',$apk)
 Get-Item -LiteralPath $apk | Select-Object FullName,Length
