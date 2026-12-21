@@ -24,7 +24,6 @@ public final class UpdateActivity extends Activity {
     private UpdateRelease release;
     private TextView status;
     private Button action;
-    private Button notifications;
     private ProgressBar progress;
     private boolean busy;
 
@@ -62,19 +61,9 @@ public final class UpdateActivity extends Activity {
         body.addView(progress, new LinearLayout.LayoutParams(-1, dp(4)));
         action = new Button(this);
         body.addView(action);
-        notifications = new Button(this);
-        notifications.setText("Включить уведомления");
-        notifications.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())));
-        body.addView(notifications);
         scroll.addView(body);
         setContentView(scroll);
         check();
-    }
-
-    @Override protected void onResume() {
-        super.onResume();
-        notifications.setVisibility(UpdateJob.notificationsEnabled(this) ? View.GONE : View.VISIBLE);
     }
 
     private void check() {

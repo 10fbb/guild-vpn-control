@@ -52,6 +52,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 public final class MainActivity extends Activity {
     private static final int BACKGROUND = 0xff1b1d21;
@@ -80,6 +81,7 @@ public final class MainActivity extends Activity {
     private ScrollView scroll;
     private ProgressBar progress;
     private TextView updateAction;
+    private Future<?> updateCheck;
     private String tab = "overview";
     private String profileId;
     private String filter = "all";
@@ -99,11 +101,6 @@ public final class MainActivity extends Activity {
         client = new VpnClient(this);
         buildShell();
         if (!client.paired()) load();
-        if (Build.VERSION.SDK_INT >= 33 && !UpdateJob.notificationsEnabled(this)
-                && !UpdateJob.settings(this).getBoolean("notification_permission_asked", false)) {
-            UpdateJob.settings(this).edit().putBoolean("notification_permission_asked", true).apply();
-            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 100);
-        }
     }
 
     private void buildShell() {
@@ -506,26 +503,21 @@ public final class MainActivity extends Activity {
             render();
         }
         backgroundAt = 0;
-        UpdateJob.schedule(this);
         showUpdateAction();
-        UpdateJob.checkOnOpen(this, this::showUpdateAction);
+        updateCheck = UpdateCheck.onOpen(this, this::showUpdateAction);
     }
 
     private void openUpdates() { startActivity(new Intent(this, UpdateActivity.class)); }
 
     private void showUpdateAction() {
         if (!isFinishing() && !isDestroyed() && updateAction != null) {
-            updateAction.setVisibility(UpdateJob.knownVersion(this) == null ? View.GONE : View.VISIBLE);
+            updateAction.setVisibility(UpdateCheck.knownVersion(this) == null ? View.GONE : View.VISIBLE);
         }
-    }
-
-    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
-        super.onRequestPermissionsResult(code, permissions, results);
-        if (code == 100) UpdateJob.checkOnOpen(this, this::showUpdateAction);
     }
 
     @Override protected void onStop() {
         backgroundAt = SystemClock.elapsedRealtime();
+        if (updateCheck != null) updateCheck.cancel(true);
         if (qrDialog != null) qrDialog.dismiss();
         super.onStop();
     }
