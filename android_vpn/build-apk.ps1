@@ -1,7 +1,10 @@
 param(
     [string]$Sdk = (Join-Path $PSScriptRoot '.toolchain'),
     [string]$Jdk = $env:JAVA_HOME,
-    [string]$KeyStore = (Join-Path $PSScriptRoot '.signing\preview.p12')
+    [string]$KeyStore = (Join-Path $PSScriptRoot '.signing\preview.p12'),
+    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$VersionName = '0.3.2',
+    [ValidateRange(1, 2100000000)][int]$VersionCode = 5,
+    [string]$OutputDirectory = (Join-Path $PSScriptRoot 'build')
 )
 $ErrorActionPreference = 'Stop'
 if (-not $Jdk) { throw 'Set JAVA_HOME or pass -Jdk with a JDK 17+ path.' }
@@ -13,7 +16,7 @@ $env:JAVA_HOME = $Jdk
 $platform = Join-Path $Sdk 'platforms\android-35\android.jar'
 $tools = Join-Path $Sdk 'build-tools\35.0.0'
 $src = Join-Path $PSScriptRoot 'app\src\main'
-$build = Join-Path $PSScriptRoot 'build'
+$build = [IO.Path]::GetFullPath($OutputDirectory)
 $classes = Join-Path $build ([Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force $build,$classes | Out-Null
 function Invoke-BuildTool($Executable, [string[]]$Arguments) {
@@ -32,14 +35,14 @@ try {
     $relativeUnsigned = [IO.Path]::GetRelativePath($PSScriptRoot,$unsigned)
     $relativePlatform = [IO.Path]::GetRelativePath($PSScriptRoot,$platform)
     Invoke-BuildTool (Join-Path $tools 'aapt2.exe') @('compile','--dir','app\src\main\res','-o',$relativeResources)
-    Invoke-BuildTool (Join-Path $tools 'aapt2.exe') @('link','-I',$relativePlatform,'--manifest','app\src\main\AndroidManifest.xml','--version-code','4','--version-name','0.3.1','-o',$relativeUnsigned,$relativeResources)
+    Invoke-BuildTool (Join-Path $tools 'aapt2.exe') @('link','-I',$relativePlatform,'--manifest','app\src\main\AndroidManifest.xml','--version-code',"$VersionCode",'--version-name',$VersionName,'-o',$relativeUnsigned,$relativeResources)
     $archive = [IO.Compression.ZipFile]::Open($unsigned,[IO.Compression.ZipArchiveMode]::Update)
     try { [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,(Join-Path $classes 'classes.dex'),'classes.dex') | Out-Null }
     finally { $archive.Dispose() }
     $aligned = Join-Path $classes 'aligned.apk'
     Invoke-BuildTool (Join-Path $tools 'zipalign.exe') @('-f','-p','4',$relativeUnsigned,[IO.Path]::GetRelativePath($PSScriptRoot,$aligned))
 } finally { Pop-Location }
-$apk = Join-Path $build 'Guild-VPN-Control-0.3.1.apk'
+$apk = Join-Path $build "Guild-VPN-Control-$VersionName.apk"
 Invoke-BuildTool (Join-Path $Jdk 'bin\java.exe') @('-jar',(Join-Path $tools 'lib\apksigner.jar'),'sign','--ks',$key,'--ks-pass','env:GUILDVPN_KEYSTORE_PASSWORD','--ks-key-alias','guildvpn-preview','--out',$apk,$aligned)
 Invoke-BuildTool (Join-Path $Jdk 'bin\java.exe') @('-jar',(Join-Path $tools 'lib\apksigner.jar'),'verify','--verbose','--print-certs',$apk)
 Get-Item -LiteralPath $apk | Select-Object FullName,Length

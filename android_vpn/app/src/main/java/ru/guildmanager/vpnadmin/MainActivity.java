@@ -79,6 +79,7 @@ public final class MainActivity extends Activity {
     private LinearLayout shell, content, nav, list;
     private ScrollView scroll;
     private ProgressBar progress;
+    private TextView updateAction;
     private String tab = "overview";
     private String profileId;
     private String filter = "all";
@@ -98,6 +99,11 @@ public final class MainActivity extends Activity {
         client = new VpnClient(this);
         buildShell();
         if (!client.paired()) load();
+        if (Build.VERSION.SDK_INT >= 33 && !UpdateJob.notificationsEnabled(this)
+                && !UpdateJob.settings(this).getBoolean("notification_permission_asked", false)) {
+            UpdateJob.settings(this).edit().putBoolean("notification_permission_asked", true).apply();
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 100);
+        }
     }
 
     private void buildShell() {
@@ -119,6 +125,10 @@ public final class MainActivity extends Activity {
         TextView brand = text("Guild VPN", 19, INK, true);
         brand.setLetterSpacing(-0.02f);
         header.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
+        updateAction = button("Обновить", GREEN, BACKGROUND, this::openUpdates);
+        updateAction.setTextSize(13);
+        updateAction.setVisibility(View.GONE);
+        header.addView(updateAction);
         TextView access = button("Доступ", INK, BACKGROUND, () -> open("access"));
         access.setTextSize(13);
         access.setBackground(ripple(BACKGROUND, 24, LINE));
@@ -447,6 +457,8 @@ public final class MainActivity extends Activity {
             content.addView(primary("Привязать телефон", () -> requestUnlock(true)));
         }
         gap(content, 18);
+        actionRow("Обновления приложения", INK, this::openUpdates);
+        gap(content, 18);
         content.addView(text("Уведомления в Telegram", 20, INK, true));
         content.addView(text("Эти настройки управляют уведомлениями вашего бота.", 14, MUTED, false));
         JSONObject flags = snapshot.optJSONObject("notices");
@@ -494,6 +506,22 @@ public final class MainActivity extends Activity {
             render();
         }
         backgroundAt = 0;
+        UpdateJob.schedule(this);
+        showUpdateAction();
+        UpdateJob.checkOnOpen(this, this::showUpdateAction);
+    }
+
+    private void openUpdates() { startActivity(new Intent(this, UpdateActivity.class)); }
+
+    private void showUpdateAction() {
+        if (!isFinishing() && !isDestroyed() && updateAction != null) {
+            updateAction.setVisibility(UpdateJob.knownVersion(this) == null ? View.GONE : View.VISIBLE);
+        }
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        if (code == 100) UpdateJob.checkOnOpen(this, this::showUpdateAction);
     }
 
     @Override protected void onStop() {
