@@ -2,8 +2,8 @@ param(
     [string]$Sdk = (Join-Path $PSScriptRoot '.toolchain'),
     [string]$Jdk = $env:JAVA_HOME,
     [string]$KeyStore = (Join-Path $PSScriptRoot '.signing\preview.p12'),
-    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$VersionName = '0.4.0',
-    [ValidateRange(1, 2100000000)][int]$VersionCode = 7,
+    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$VersionName = '0.4.1',
+    [ValidateRange(1, 2100000000)][int]$VersionCode = 8,
     [string]$OutputDirectory = (Join-Path $PSScriptRoot 'build')
 )
 $ErrorActionPreference = 'Stop'

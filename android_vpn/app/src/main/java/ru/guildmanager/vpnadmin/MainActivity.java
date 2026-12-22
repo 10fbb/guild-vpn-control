@@ -104,7 +104,7 @@ public final class MainActivity extends Activity {
         server = getPreferences(MODE_PRIVATE).getBoolean("amsterdam2", false)
                 ? VpnClient.Server.AMSTERDAM_2 : VpnClient.Server.AMSTERDAM_1;
         buildShell();
-        if (!client.paired()) load();
+        if (!client.paired(server)) load();
     }
 
     private void buildShell() {
@@ -187,7 +187,7 @@ public final class MainActivity extends Activity {
         error = null;
         render();
         scroll.scrollTo(0, 0);
-        if (!client.paired() || ownerUnlocked) load();
+        if (!client.paired(server) || ownerUnlocked) load();
     }
 
     private void refreshServerButtons() {
@@ -208,7 +208,7 @@ public final class MainActivity extends Activity {
 
     private void replaceSnapshot(JSONObject value) {
         snapshot = value;
-        snapshotPaired = client.paired();
+        snapshotPaired = client.paired(server);
     }
 
     private interface Request { JSONObject run() throws Exception; }
@@ -257,7 +257,7 @@ public final class MainActivity extends Activity {
 
     private void render() {
         refreshServerButtons();
-        boolean live = client.paired();
+        boolean live = client.paired(server);
         if (snapshotPaired != live) {
             snapshot = new JSONObject();
             snapshotPaired = live;
@@ -307,7 +307,7 @@ public final class MainActivity extends Activity {
         headline.setLetterSpacing(-0.045f);
         content.addView(headline);
         String vpnInfo = "AmneziaWG · " + s.optString("interface", "awg0");
-        String checked = client.paired() ? (s.has("at") ? "Проверено в " + shortTime(s.optLong("at")) : "Ожидаем данные сервера") : "Демонстрационные данные";
+        String checked = client.paired(server) ? (s.has("at") ? "Проверено в " + shortTime(s.optLong("at")) : "Ожидаем данные сервера") : "Демонстрационные данные";
         content.addView(text(vpnInfo + "\n" + checked, 13, MUTED, false));
         gap(content, 12);
         LinearLayout stats = row();
@@ -481,7 +481,7 @@ public final class MainActivity extends Activity {
         else {
             int limit = Math.min(history.length(), 12);
             for (int i = 0; i < limit; i++) {
-                int index = client.paired() ? i : history.length() - 1 - i;
+                int index = client.paired(server) ? i : history.length() - 1 - i;
                 JSONObject entry = history.optJSONObject(index);
                 if (entry == null) continue;
                 gap(content, 6);
@@ -491,20 +491,35 @@ public final class MainActivity extends Activity {
     }
 
     private void access() {
-        heading("Доступ", client.paired() ? "Телефон привязан к серверу" : "Демонстрационный режим");
-        notice(client.paired() ? "Личная панель" : "Попробуйте на примерах",
-                client.paired() ? "Управление с этого телефона можно отозвать на сервере." : "Изменения хранятся до закрытия приложения. Для работы с сервером нужен одноразовый код владельца.", SURFACE, INK);
+        if (server == VpnClient.Server.AMSTERDAM_2) {
+            heading("Доступ · Амстердам 2", client.independent() ? "Независимая привязка активна" : "Активация доступа");
+            if (client.independent()) {
+                content.addView(button("Отвязать от Амстердама 2", RED, RED_BG, () -> confirm("Отвязать от Амстердама 2?",
+                        "Для повторной активации понадобится отдельный код.", () -> runTask(() -> {
+                            client.disconnectSecondary();
+                            return new JSONObject();
+                        }, this::replaceSnapshot))));
+            } else {
+                content.addView(primary("Ввести код Амстердама 2", () -> requestUnlock(true)));
+                if (client.paired(server)) actionRow("Проверить активацию", INK, this::load);
+            }
+            gap(content, 18);
+            actionRow("Обновления приложения", INK, this::openUpdates);
+            return;
+        }
+        heading("Доступ", client.paired(server) ? "Телефон привязан к серверу" : "Демонстрационный режим");
+        notice(client.paired(server) ? "Личная панель" : "Попробуйте на примерах",
+                client.paired(server) ? "Управление с этого телефона можно отозвать на сервере." : "Изменения хранятся до закрытия приложения. Для работы с сервером нужен одноразовый код владельца.", SURFACE, INK);
         gap(content, 12);
-        if (client.paired() && server == VpnClient.Server.AMSTERDAM_1) {
+        if (client.paired(server)) {
             content.addView(button("Отвязать телефон", RED, RED_BG, () -> confirm("Отвязать телефон?", "Для нового входа понадобится код владельца.", () -> runTask(() -> {
                 client.disconnect(); return client.state(VpnClient.Server.AMSTERDAM_1);
             }, data -> { replaceSnapshot(data); tab = "overview"; }))));
-        } else if (!client.paired()) {
+        } else {
             content.addView(primary("Привязать телефон", () -> requestUnlock(true)));
         }
         gap(content, 18);
         actionRow("Обновления приложения", INK, this::openUpdates);
-        if (server == VpnClient.Server.AMSTERDAM_2) return;
         gap(content, 18);
         content.addView(text("Уведомления в Telegram", 20, INK, true));
         content.addView(text("Эти настройки управляют уведомлениями вашего бота.", 14, MUTED, false));
@@ -524,14 +539,20 @@ public final class MainActivity extends Activity {
     }
 
     private void pair() {
+        VpnClient.Server selected = server;
+        boolean second = selected == VpnClient.Server.AMSTERDAM_2;
         EditText code = field("Одноразовый код", "");
         code.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        new AlertDialog.Builder(this).setTitle("Привязать телефон").setMessage("Получите код командой /android в личном чате с вашим VPN-ботом.")
+        new AlertDialog.Builder(this).setTitle(second ? "Привязка Амстердама 2" : "Привязать телефон")
+                .setMessage(second ? "Введите одноразовый код, выпущенный на сервере Амстердам 2."
+                        : "Получите код командой /android в личном чате с вашим VPN-ботом.")
                 .setView(dialogFields(code)).setNegativeButton("Отмена", null).setPositiveButton("Привязать", (d, w) -> {
                     String value = code.getText().toString().trim();
                     if (!value.matches("[A-Za-z0-9_-]{20,64}")) { Toast.makeText(this, "Проверьте код привязки.", Toast.LENGTH_SHORT).show(); return; }
-                    VpnClient.Server selected = server;
-                    runTask(() -> { client.pair(value); return client.state(selected); }, data -> { replaceSnapshot(data); tab = "overview"; });
+                    runTask(() -> {
+                        if (second) client.pairSecondary(value); else client.pair(value);
+                        return client.state(selected);
+                    }, data -> { replaceSnapshot(data); tab = "overview"; });
                 }).show();
     }
 
@@ -549,7 +570,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onStart() {
         super.onStart();
-        if (client != null && client.paired() && backgroundAt > 0 && SystemClock.elapsedRealtime() - backgroundAt >= 60000) {
+        if (backgroundAt > 0 && SystemClock.elapsedRealtime() - backgroundAt >= 60000) {
             ownerUnlocked = false;
             render();
         }
@@ -646,7 +667,7 @@ public final class MainActivity extends Activity {
     private void exportConfiguration(String id, boolean qr) {
         VpnClient.Server selected = server;
         runTask(() -> client.action(selected, "export", json("id", id, "format", qr ? "qr" : "conf")), configuration -> {
-            if (backgroundAt != 0 || (client.paired() && !ownerUnlocked)) return;
+            if (backgroundAt != 0 || (client.paired(selected) && !ownerUnlocked)) return;
             if (!qr) {
                 saveFile(configuration.optString("filename", "vpn.conf"), "application/octet-stream",
                         configuration.optString("content").getBytes(StandardCharsets.UTF_8));

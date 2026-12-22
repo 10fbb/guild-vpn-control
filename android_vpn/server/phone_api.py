@@ -170,6 +170,8 @@ class Gateway:
 
 
 class Handler(BaseHTTPRequestHandler):
+    routes = ("pair", "state", "disconnect", "create", "change", "export", "notices")
+
     def setup(self):
         self.request.settimeout(5)
         super().setup()
@@ -193,7 +195,7 @@ class Handler(BaseHTTPRequestHandler):
             if not self.path.startswith(PREFIX):
                 raise Rejected(404, "Адрес не найден.")
             route = self.path[len(PREFIX):]
-            if route not in ("pair", "state", "disconnect", "create", "change", "export", "notices"):
+            if route not in self.routes:
                 raise Rejected(404, "Адрес не найден.")
             auth = self.headers.get("Authorization", "")
             token = auth[7:] if auth.startswith("Bearer ") else ""

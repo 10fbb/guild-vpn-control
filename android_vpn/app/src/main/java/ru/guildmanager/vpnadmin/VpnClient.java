@@ -16,6 +16,7 @@ import java.io.OutputStream;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
+import java.security.SecureRandom;
 import java.util.UUID;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
@@ -38,9 +39,14 @@ final class VpnClient {
     }
 
     private static final String KEY = "guildvpn-phone-session";
+    private static final String SECONDARY_KEY = "guildvpn-amsterdam2-session";
+    private static final String SECONDARY_TOKEN = "amsterdam2_credential";
+    private static final String SECONDARY_READY = "amsterdam2_activated";
     private final SharedPreferences preferences;
     private final DemoVpn[] demos = {new DemoVpn(), new DemoVpn()};
     private String session;
+    private String secondary;
+    private boolean secondaryReady;
 
     VpnClient(Context context) {
         preferences = context.getSharedPreferences("vpn", Context.MODE_PRIVATE);
@@ -55,9 +61,57 @@ final class VpnClient {
         } catch (Exception unreadable) {
             forget();
         }
+        try {
+            String saved = preferences.getString(SECONDARY_TOKEN, "");
+            if (!saved.isEmpty()) {
+                String[] parts = saved.split("\\.", 2);
+                Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+                cipher.init(Cipher.DECRYPT_MODE, storageKey(SECONDARY_KEY), new GCMParameterSpec(128, decode(parts[0])));
+                secondary = new String(cipher.doFinal(decode(parts[1])), StandardCharsets.UTF_8);
+                secondaryReady = preferences.getBoolean(SECONDARY_READY, false);
+            }
+        } catch (Exception unreadable) { forgetSecondary(); }
     }
 
-    boolean paired() { return session != null; }
+    boolean paired(Server server) { return session != null || (server == Server.AMSTERDAM_2 && secondary != null); }
+    boolean independent() { return secondaryReady; }
+
+    private String secondaryCandidate() throws Exception {
+        if (secondary != null) return secondary;
+        byte[] random = new byte[32];
+        new SecureRandom().nextBytes(random);
+        String candidate = Base64.encodeToString(random, Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP);
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE, storageKey(SECONDARY_KEY));
+        String sealed = encode(cipher.getIV()) + "." + encode(cipher.doFinal(candidate.getBytes(StandardCharsets.UTF_8)));
+        if (!preferences.edit().putString(SECONDARY_TOKEN, sealed).putBoolean(SECONDARY_READY, false).commit()) {
+            throw new IOException("Не удалось сохранить отдельную привязку Амстердама 2.");
+        }
+        secondary = candidate;
+        return candidate;
+    }
+
+    private void markSecondaryReady() {
+        secondaryReady = true;
+        preferences.edit().putBoolean(SECONDARY_READY, true).apply();
+    }
+
+    private void forgetSecondary() {
+        secondary = null;
+        secondaryReady = false;
+        preferences.edit().remove(SECONDARY_TOKEN).remove(SECONDARY_READY).apply();
+    }
+
+    void pairSecondary(String code) throws Exception {
+        request(Server.AMSTERDAM_2, "local-pair", new JSONObject().put("code", code)
+                .put("candidate", secondaryCandidate()), null);
+        markSecondaryReady();
+    }
+
+    void disconnectSecondary() throws Exception {
+        secondaryRequest("disconnect", new JSONObject());
+        forgetSecondary();
+    }
 
     void pair(String code) throws Exception {
         JSONObject data = request(Server.AMSTERDAM_1, "pair", new JSONObject().put("code", code), null);
@@ -83,14 +137,45 @@ final class VpnClient {
     }
 
     JSONObject state(Server server) throws Exception {
-        if (!paired()) return demos[server.ordinal()].state();
+        if (!paired(server)) return demos[server.ordinal()].state();
+        if (server == Server.AMSTERDAM_2) {
+            if (secondaryReady) return secondaryRequest("state", null);
+            if (secondary != null) {
+                try {
+                    JSONObject recovered = request(server, "local-state", null, secondary);
+                    markSecondaryReady();
+                    return recovered;
+                } catch (ApiError refused) {
+                    if (refused.status != 401) throw refused;
+                }
+            }
+            if (session == null) throw new IOException("Введите отдельный код Амстердама 2 в разделе «Доступ».");
+            request(server, "local-enroll", new JSONObject().put("candidate", secondaryCandidate()), session);
+            markSecondaryReady();
+            return secondaryRequest("state", null);
+        }
         return request(server, "state", null, session);
     }
 
     JSONObject action(Server server, String type, JSONObject data) throws Exception {
-        if (!paired()) return demos[server.ordinal()].action(type, data);
+        if (!paired(server)) return demos[server.ordinal()].action(type, data);
         data.put("operation", UUID.randomUUID().toString());
+        if (server == Server.AMSTERDAM_2) return secondaryRequest(type, data);
         return request(server, type, data, session);
+    }
+
+    private JSONObject secondaryRequest(String type, JSONObject data) throws Exception {
+        if (!secondaryReady) throw new IOException("Сначала активируйте доступ к Амстердаму 2.");
+        try { return request(Server.AMSTERDAM_2, "local-" + type, data, secondary); }
+        catch (ApiError refused) {
+            if (refused.status == 401) forgetSecondary();
+            throw refused;
+        }
+    }
+
+    private static final class ApiError extends IOException {
+        final int status;
+        ApiError(int status, String message) { super(message); this.status = status; }
     }
 
     private JSONObject request(Server server, String path, JSONObject body, String credential) throws Exception {
@@ -132,7 +217,7 @@ final class VpnClient {
                 data = buffer.toByteArray();
             }
             JSONObject reply = new JSONObject(new String(data, StandardCharsets.UTF_8));
-            if (status != 200 || !reply.optBoolean("ok")) throw new IOException(reply.optString("error", "Сервер отклонил запрос."));
+            if (status != 200 || !reply.optBoolean("ok")) throw new ApiError(status, reply.optString("error", "Сервер отклонил запрос."));
             return reply.getJSONObject("result");
         } finally {
             http.disconnect();
@@ -140,12 +225,16 @@ final class VpnClient {
     }
 
     private static SecretKey storageKey() throws Exception {
+        return storageKey(KEY);
+    }
+
+    private static SecretKey storageKey(String alias) throws Exception {
         KeyStore keys = KeyStore.getInstance("AndroidKeyStore");
         keys.load(null);
-        SecretKey existing = (SecretKey) keys.getKey(KEY, null);
+        SecretKey existing = (SecretKey) keys.getKey(alias, null);
         if (existing != null) return existing;
         KeyGenerator generated = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
-        generated.init(new KeyGenParameterSpec.Builder(KEY, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+        generated.init(new KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
         return generated.generateKey();
