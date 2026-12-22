@@ -81,6 +81,8 @@ public final class MainActivity extends Activity {
     private ScrollView scroll;
     private ProgressBar progress;
     private TextView updateAction;
+    private final TextView[] serverButtons = new TextView[VpnClient.Server.values().length];
+    private VpnClient.Server server;
     private Future<?> updateCheck;
     private String tab = "overview";
     private String profileId;
@@ -99,6 +101,8 @@ public final class MainActivity extends Activity {
         getWindow().setStatusBarColor(Color.TRANSPARENT);
         getWindow().setNavigationBarColor(Color.TRANSPARENT);
         client = new VpnClient(this);
+        server = getPreferences(MODE_PRIVATE).getBoolean("amsterdam2", false)
+                ? VpnClient.Server.AMSTERDAM_2 : VpnClient.Server.AMSTERDAM_1;
         buildShell();
         if (!client.paired()) load();
     }
@@ -131,6 +135,17 @@ public final class MainActivity extends Activity {
         access.setBackground(ripple(BACKGROUND, 24, LINE));
         header.addView(access);
         shell.addView(header);
+        LinearLayout servers = row();
+        servers.setPadding(dp(20), 0, dp(20), dp(8));
+        for (VpnClient.Server candidate : VpnClient.Server.values()) {
+            TextView control = button(candidate.label, INK, SURFACE, () -> switchServer(candidate));
+            control.setTextSize(13);
+            LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(0, -2, 1);
+            if (candidate == VpnClient.Server.AMSTERDAM_1) placement.setMarginEnd(dp(8));
+            servers.addView(control, placement);
+            serverButtons[candidate.ordinal()] = control;
+        }
+        shell.addView(servers);
         divider(shell);
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setIndeterminate(true);
@@ -161,7 +176,35 @@ public final class MainActivity extends Activity {
         scroll.scrollTo(0, 0);
     }
 
-    private void load() { runTask(client::state, this::replaceSnapshot); }
+    private void switchServer(VpnClient.Server candidate) {
+        if (busy || server == candidate) return;
+        server = candidate;
+        getPreferences(MODE_PRIVATE).edit().putBoolean("amsterdam2", candidate == VpnClient.Server.AMSTERDAM_2).apply();
+        snapshot = new JSONObject();
+        profileId = null;
+        filter = "all";
+        query = "";
+        error = null;
+        render();
+        scroll.scrollTo(0, 0);
+        if (!client.paired() || ownerUnlocked) load();
+    }
+
+    private void refreshServerButtons() {
+        for (VpnClient.Server candidate : VpnClient.Server.values()) {
+            TextView control = serverButtons[candidate.ordinal()];
+            boolean selected = candidate == server;
+            control.setEnabled(!busy);
+            control.setSelected(selected);
+            control.setTextColor(selected ? GREEN : INK);
+            control.setBackground(ripple(selected ? GREEN_BG : SURFACE, 12, selected ? GREEN : LINE));
+        }
+    }
+
+    private void load() {
+        VpnClient.Server selected = server;
+        runTask(() -> client.state(selected), this::replaceSnapshot);
+    }
 
     private void replaceSnapshot(JSONObject value) {
         snapshot = value;
@@ -174,6 +217,7 @@ public final class MainActivity extends Activity {
     private void runTask(Request request, Result result) {
         if (busy) return;
         busy = true;
+        refreshServerButtons();
         progress.setVisibility(View.VISIBLE);
         error = null;
         executor.submit(() -> {
@@ -200,9 +244,10 @@ public final class MainActivity extends Activity {
     }
 
     private void mutate(String operation, JSONObject payload, Result after) {
+        VpnClient.Server selected = server;
         runTask(() -> {
-            JSONObject result = client.action(operation, payload);
-            result.put("snapshot", client.state());
+            JSONObject result = client.action(selected, operation, payload);
+            result.put("snapshot", client.state(selected));
             return result;
         }, reply -> {
             replaceSnapshot(reply.optJSONObject("snapshot"));
@@ -211,6 +256,7 @@ public final class MainActivity extends Activity {
     }
 
     private void render() {
+        refreshServerButtons();
         boolean live = client.paired();
         if (snapshotPaired != live) {
             snapshot = new JSONObject();
@@ -232,6 +278,9 @@ public final class MainActivity extends Activity {
         if (error != null) notice("Не удалось обновить данные", error, AMBER_BG, AMBER);
         if (tab.equals("access")) {
             access();
+        } else if (!snapshot.has("status")) {
+            heading(server.label, busy ? "Загружаем данные сервера…" : null);
+            if (!busy) content.addView(primary("Обновить данные", this::load));
         } else if (tab.equals("devices") && profileId != null) {
             JSONObject item = find(profileId);
             if (item == null) devices(); else profile(item);
@@ -446,15 +495,16 @@ public final class MainActivity extends Activity {
         notice(client.paired() ? "Личная панель" : "Попробуйте на примерах",
                 client.paired() ? "Управление с этого телефона можно отозвать на сервере." : "Изменения хранятся до закрытия приложения. Для работы с сервером нужен одноразовый код владельца.", SURFACE, INK);
         gap(content, 12);
-        if (client.paired()) {
+        if (client.paired() && server == VpnClient.Server.AMSTERDAM_1) {
             content.addView(button("Отвязать телефон", RED, RED_BG, () -> confirm("Отвязать телефон?", "Для нового входа понадобится код владельца.", () -> runTask(() -> {
-                client.disconnect(); return client.state();
+                client.disconnect(); return client.state(VpnClient.Server.AMSTERDAM_1);
             }, data -> { replaceSnapshot(data); tab = "overview"; }))));
-        } else {
+        } else if (!client.paired()) {
             content.addView(primary("Привязать телефон", () -> requestUnlock(true)));
         }
         gap(content, 18);
         actionRow("Обновления приложения", INK, this::openUpdates);
+        if (server == VpnClient.Server.AMSTERDAM_2) return;
         gap(content, 18);
         content.addView(text("Уведомления в Telegram", 20, INK, true));
         content.addView(text("Эти настройки управляют уведомлениями вашего бота.", 14, MUTED, false));
@@ -480,7 +530,8 @@ public final class MainActivity extends Activity {
                 .setView(dialogFields(code)).setNegativeButton("Отмена", null).setPositiveButton("Привязать", (d, w) -> {
                     String value = code.getText().toString().trim();
                     if (!value.matches("[A-Za-z0-9_-]{20,64}")) { Toast.makeText(this, "Проверьте код привязки.", Toast.LENGTH_SHORT).show(); return; }
-                    runTask(() -> { client.pair(value); return client.state(); }, data -> { replaceSnapshot(data); tab = "overview"; });
+                    VpnClient.Server selected = server;
+                    runTask(() -> { client.pair(value); return client.state(selected); }, data -> { replaceSnapshot(data); tab = "overview"; });
                 }).show();
     }
 
@@ -531,7 +582,7 @@ public final class MainActivity extends Activity {
             if (missing(owner) || missing(name)) return;
             String ownerName = owner.getText().toString().trim();
             String deviceName = name.getText().toString().trim();
-            chooseExpiry(value -> confirm("Создать доступ?", ownerName + " / " + deviceName + "\n" + (value == null ? "Бессрочно" : "До " + time(value)), () -> {
+            chooseExpiry(value -> confirm("Создать доступ?", server.label + "\n" + ownerName + " / " + deviceName + "\n" + (value == null ? "Бессрочно" : "До " + time(value)), () -> {
                 form.dismiss();
                 mutate("create", json("owner", ownerName, "name", deviceName, "expires", value), reply -> {
                     tab = "devices";
@@ -593,7 +644,8 @@ public final class MainActivity extends Activity {
     }
 
     private void exportConfiguration(String id, boolean qr) {
-        runTask(() -> client.action("export", json("id", id, "format", qr ? "qr" : "conf")), configuration -> {
+        VpnClient.Server selected = server;
+        runTask(() -> client.action(selected, "export", json("id", id, "format", qr ? "qr" : "conf")), configuration -> {
             if (backgroundAt != 0 || (client.paired() && !ownerUnlocked)) return;
             if (!qr) {
                 saveFile(configuration.optString("filename", "vpn.conf"), "application/octet-stream",

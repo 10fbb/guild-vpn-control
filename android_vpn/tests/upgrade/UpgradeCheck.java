@@ -9,6 +9,7 @@ import android.util.Base64;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import javax.crypto.Cipher;
@@ -19,11 +20,13 @@ public final class UpgradeCheck extends Instrumentation {
     private static final String FIXTURE = "emulator-upgrade-fixture-with-no-server-access";
     private String phase;
     private String expectedVersion;
+    private boolean checkSecondary;
 
     @Override public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
         phase = arguments.getString("phase");
         expectedVersion = arguments.getString("version", "seed".equals(phase) ? "0.2.0" : "0.3.0");
+        checkSecondary = "true".equals(arguments.getString("check_secondary"));
         start();
     }
 
@@ -55,11 +58,30 @@ public final class UpgradeCheck extends Instrumentation {
                 }
                 result.putString("stream", "PASS: " + version + " stored and decrypted the emulator fixture\n");
             } else if ("verify".equals(phase)) {
-                if (!expectedVersion.equals(version) || !FIXTURE.equals(session.get(constructor.newInstance(target)))) {
+                Object restored = constructor.newInstance(target);
+                if (!expectedVersion.equals(version) || !FIXTURE.equals(session.get(restored))) {
                     throw new IllegalStateException(expectedVersion + " did not retain the encrypted session");
                 }
+                if (checkSecondary) {
+                    Class<?> serverType = target.getClassLoader().loadClass("ru.guildmanager.vpnadmin.VpnClient$Server");
+                    Field secondServer = serverType.getField("AMSTERDAM_2");
+                    secondServer.setAccessible(true);
+                    Object secondary = secondServer.get(null);
+                    Method request = clientType.getDeclaredMethod("state", serverType);
+                    request.setAccessible(true);
+                    try {
+                        request.invoke(restored, secondary);
+                        throw new IllegalStateException("Amsterdam 2 accepted the synthetic session");
+                    } catch (InvocationTargetException rejected) {
+                        if (!"Амстердам 1 не подтвердил привязку телефона.".equals(rejected.getCause().getMessage())
+                                || !FIXTURE.equals(session.get(restored)) || !prefs.contains("session")) {
+                            throw new IllegalStateException("Amsterdam 2 did not reject safely", rejected.getCause());
+                        }
+                    }
+                }
                 prefs.edit().remove("session").commit();
-                result.putString("stream", "PASS: " + version + " decrypted the existing session after in-place upgrade\n");
+                result.putString("stream", "PASS: " + version + " decrypted the existing session after in-place upgrade\n"
+                        + (checkSecondary ? "PASS: Amsterdam 2 returned 401 through HTTPS and did not clear the session\n" : ""));
             } else {
                 throw new IllegalArgumentException("Expected seed or verify");
             }

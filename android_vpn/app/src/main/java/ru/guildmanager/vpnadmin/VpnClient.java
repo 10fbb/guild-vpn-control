@@ -24,10 +24,22 @@ import javax.crypto.spec.GCMParameterSpec;
 import javax.net.ssl.HttpsURLConnection;
 
 final class VpnClient {
-    private static final String API = "https://guildmanager.ru/vpn-admin-api/v1/";
+    enum Server {
+        AMSTERDAM_1("Амстердам 1", "https://guildmanager.ru/vpn-admin-api/v1/"),
+        AMSTERDAM_2("Амстердам 2", "https://185.206.249.192/vpn-admin-api/v1/");
+
+        final String label;
+        final String api;
+
+        Server(String label, String api) {
+            this.label = label;
+            this.api = api;
+        }
+    }
+
     private static final String KEY = "guildvpn-phone-session";
     private final SharedPreferences preferences;
-    private final DemoVpn demo = new DemoVpn();
+    private final DemoVpn[] demos = {new DemoVpn(), new DemoVpn()};
     private String session;
 
     VpnClient(Context context) {
@@ -48,20 +60,20 @@ final class VpnClient {
     boolean paired() { return session != null; }
 
     void pair(String code) throws Exception {
-        JSONObject data = request("pair", new JSONObject().put("code", code), null);
+        JSONObject data = request(Server.AMSTERDAM_1, "pair", new JSONObject().put("code", code), null);
         String issued = data.getString("token");
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, storageKey());
         String sealed = encode(cipher.getIV()) + "." + encode(cipher.doFinal(issued.getBytes(StandardCharsets.UTF_8)));
         if (!preferences.edit().putString("session", sealed).commit()) {
-            request("disconnect", new JSONObject(), issued);
+            request(Server.AMSTERDAM_1, "disconnect", new JSONObject(), issued);
             throw new IOException("Не удалось сохранить привязку на телефоне.");
         }
         session = issued;
     }
 
     void disconnect() throws Exception {
-        request("disconnect", new JSONObject(), session);
+        request(Server.AMSTERDAM_1, "disconnect", new JSONObject(), session);
         forget();
     }
 
@@ -70,19 +82,19 @@ final class VpnClient {
         preferences.edit().remove("session").apply();
     }
 
-    JSONObject state() throws Exception {
-        if (!paired()) return demo.state();
-        return request("state", null, session);
+    JSONObject state(Server server) throws Exception {
+        if (!paired()) return demos[server.ordinal()].state();
+        return request(server, "state", null, session);
     }
 
-    JSONObject action(String type, JSONObject data) throws Exception {
-        if (!paired()) return demo.action(type, data);
+    JSONObject action(Server server, String type, JSONObject data) throws Exception {
+        if (!paired()) return demos[server.ordinal()].action(type, data);
         data.put("operation", UUID.randomUUID().toString());
-        return request(type, data, session);
+        return request(server, type, data, session);
     }
 
-    private JSONObject request(String path, JSONObject body, String credential) throws Exception {
-        URL url = new URL(API + path);
+    private JSONObject request(Server server, String path, JSONObject body, String credential) throws Exception {
+        URL url = new URL(server.api + path);
         HttpsURLConnection http = (HttpsURLConnection) url.openConnection();
         try {
             http.setInstanceFollowRedirects(false);
@@ -100,7 +112,7 @@ final class VpnClient {
                 try (OutputStream out = http.getOutputStream()) { out.write(bytes); }
             }
             int status = http.getResponseCode();
-            if (status == 401 && credential != null && credential.equals(session)) {
+            if (server == Server.AMSTERDAM_1 && status == 401 && credential != null && credential.equals(session)) {
                 forget();
                 throw new IOException("Привязка телефона истекла или была отозвана.");
             }
